@@ -197,7 +197,8 @@ export function TerminalWindow({
 
         {phase === 'done' && (
           <PromptLine className="mt-2 text-slate-600 dark:text-slate-300">
-            <span className="inline-block h-4 w-4 motion-safe:animate-pulse border-l-2 border-emerald-600 dark:border-emerald-400" />
+            {/* Solid once the intro is done: no motion that runs indefinitely. */}
+            <span className="inline-block h-4 w-4 border-l-2 border-emerald-600 dark:border-emerald-400" />
           </PromptLine>
         )}
         </>}

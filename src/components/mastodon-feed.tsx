@@ -72,7 +72,8 @@ function MediaAttachment({
     );
   }
   // gifv attachments are silent loops: autoplay them only when the visitor
-  // has not asked for reduced motion (otherwise offer play controls).
+  // has not asked for reduced motion, and always offer controls so a loop can
+  // be paused (WCAG 2.2.2). Videos load only their metadata until played.
   if ((att.type === 'gifv' || att.type === 'video') && att.url) {
     const gifv = att.type === 'gifv';
     return (
@@ -80,11 +81,12 @@ function MediaAttachment({
         <video
           src={att.url}
           poster={att.preview_url ?? undefined}
-          autoPlay={gifv ? !reducedMotion : undefined}
-          controls={gifv ? reducedMotion : true}
-          loop={gifv || undefined}
-          muted={gifv || undefined}
+          autoPlay={gifv && !reducedMotion}
+          controls
+          loop={gifv}
+          muted={gifv}
           playsInline
+          preload={gifv ? undefined : 'metadata'}
           className="aspect-video w-full object-cover"
         />
       </div>
