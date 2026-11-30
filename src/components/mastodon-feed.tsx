@@ -131,9 +131,16 @@ function StatusListContent({ statuses, locale, labels }: { statuses: MastodonSta
         const truncated = truncateText(content, 180);
         const relativeTime = formatRelativeTime(status.created_at, locale);
         const hasMedia = displayStatus.media_attachments.length > 0;
+        const hasText = Boolean(status.reblog || truncated);
+        const time = (
+          <time className="type-small block text-slate-500 dark:text-slate-400" dateTime={status.created_at}>
+            {relativeTime}
+          </time>
+        );
 
         return (
           <article key={status.id} className="group/post space-y-1.5">
+            {hasText && (
             <a
               href={status.url}
               target="_blank"
@@ -156,6 +163,7 @@ function StatusListContent({ statuses, locale, labels }: { statuses: MastodonSta
                 {truncated}
               </p>
             </a>
+            )}
 
             {/* Media sits outside the link: video controls are interactive
                 content and must not be nested in <a>. */}
@@ -173,12 +181,20 @@ function StatusListContent({ statuses, locale, labels }: { statuses: MastodonSta
               </div>
             )}
 
-            <time
-              className="type-small block text-slate-500 dark:text-slate-400"
-              dateTime={status.created_at}
-            >
-              {relativeTime}
-            </time>
+            {/* Exactly one link per status: the text, or for a media-only
+                status the timestamp, so it never renders an empty link. */}
+            {hasText ? (
+              time
+            ) : (
+              <a
+                href={status.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block w-fit transition-opacity hover:opacity-70"
+              >
+                {time}
+              </a>
+            )}
           </article>
         );
       })}
