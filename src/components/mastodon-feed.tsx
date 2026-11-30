@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import { FaMastodon } from 'react-icons/fa';
 import { FiArrowRight } from 'react-icons/fi';
 import {
@@ -11,6 +11,7 @@ import {
   type MastodonStatus
 } from '@/lib/mastodon';
 import { siteConfig } from '@/lib/config';
+import { useReducedMotion } from '@/lib/use-reduced-motion';
 import type { Locale } from '@/lib/i18n/config';
 import type { Dictionary } from '@/lib/i18n/dictionaries';
 /**
@@ -44,12 +45,64 @@ function FeedSkeleton() {
   );
 }
 
-const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+type MediaAttachmentData = MastodonStatus['media_attachments'][number];
 
-function subscribeToReducedMotion(callback: () => void) {
-  const mediaQuery = window.matchMedia(REDUCED_MOTION_QUERY);
-  mediaQuery.addEventListener('change', callback);
-  return () => mediaQuery.removeEventListener('change', callback);
+/** One remote attachment (Mastodon CDN URLs on arbitrary hosts, so plain
+ *  `<img>`/`<video>`); unsupported types render nothing. */
+function MediaAttachment({
+  att,
+  reducedMotion,
+  audioLabel,
+}: {
+  att: MediaAttachmentData;
+  reducedMotion: boolean;
+  audioLabel: string;
+}) {
+  const src = att.preview_url ?? att.url;
+  if (!src) return null;
+
+  if (att.type === 'image') {
+    return (
+      <img
+        src={src}
+        alt={att.description ?? ''}
+        loading="lazy"
+        className="aspect-video w-full rounded-md object-cover"
+      />
+    );
+  }
+  // gifv attachments are silent loops: autoplay them only when the visitor
+  // has not asked for reduced motion (otherwise offer play controls).
+  if ((att.type === 'gifv' || att.type === 'video') && att.url) {
+    const gifv = att.type === 'gifv';
+    return (
+      <div className="overflow-hidden rounded-md" onClick={(e) => e.stopPropagation()}>
+        <video
+          src={att.url}
+          poster={att.preview_url ?? undefined}
+          autoPlay={gifv ? !reducedMotion : undefined}
+          controls={gifv ? reducedMotion : true}
+          loop={gifv || undefined}
+          muted={gifv || undefined}
+          playsInline
+          className="aspect-video w-full object-cover"
+        />
+      </div>
+    );
+  }
+  if (att.type === 'audio' && att.preview_url) {
+    return (
+      <div className="flex aspect-video w-full items-center justify-center rounded-md bg-slate-200 dark:bg-slate-700">
+        <img
+          src={att.preview_url}
+          alt={att.description ?? audioLabel}
+          loading="lazy"
+          className="h-full w-full object-cover opacity-80"
+        />
+      </div>
+    );
+  }
+  return null;
 }
 
 /** Mastodon's API returns the status language (ISO 639) when known. */
@@ -57,13 +110,7 @@ type StatusWithLanguage = MastodonStatus & { language?: string | null };
 
 /** Client-fetched status list. */
 function StatusListContent({ statuses, locale, labels }: { statuses: MastodonStatus[] | null; locale: Locale; labels: Dictionary['mastodon'] }) {
-  // gifv attachments are silent loops: autoplay them only when the visitor
-  // has not asked for reduced motion (otherwise offer play controls).
-  const reducedMotion = useSyncExternalStore(
-    subscribeToReducedMotion,
-    () => window.matchMedia(REDUCED_MOTION_QUERY).matches,
-    () => true
-  );
+  const reducedMotion = useReducedMotion(true);
 
   if (!statuses || statuses.length === 0) {
     return (
@@ -116,79 +163,9 @@ function StatusListContent({ statuses, locale, labels }: { statuses: MastodonSta
                       : 'grid-cols-2'
                   }`}
                 >
-                  {displayStatus.media_attachments.map((att) => {
-                    const src = att.preview_url ?? att.url;
-                    if (!src) return null;
-
-                    if (att.type === 'image') {
-                      return (
-                        // Remote Mastodon CDN URLs (arbitrary hosts) —
-                        // next/image would require unbounded remotePatterns.
-                        <img
-                          key={att.id}
-                          src={src}
-                          alt={att.description ?? ''}
-                          loading="lazy"
-                          className="aspect-video w-full rounded-md object-cover"
-                        />
-                      );
-                    }
-                    if (att.type === 'gifv' && att.url) {
-                      return (
-                        <div
-                          key={att.id}
-                          className="overflow-hidden rounded-md"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <video
-                            src={att.url}
-                            poster={att.preview_url ?? undefined}
-                            autoPlay={!reducedMotion}
-                            controls={reducedMotion}
-                            loop
-                            muted
-                            playsInline
-                            className="aspect-video w-full object-cover"
-                          />
-                        </div>
-                      );
-                    }
-                    if (att.type === 'video' && att.url) {
-                      return (
-                        <div
-                          key={att.id}
-                          className="overflow-hidden rounded-md"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <video
-                            src={att.url}
-                            poster={att.preview_url ?? undefined}
-                            controls
-                            playsInline
-                            className="aspect-video w-full object-cover"
-                          />
-                        </div>
-                      );
-                    }
-                    if (att.type === 'audio' && att.preview_url) {
-                      return (
-                        <div
-                          key={att.id}
-                          className="flex aspect-video w-full items-center justify-center rounded-md bg-slate-200 dark:bg-slate-700"
-                        >
-                          {/* Remote Mastodon CDN preview URL — next/image can't be
-                              used for arbitrary remote hosts (see image note above). */}
-                          <img
-                            src={att.preview_url}
-                            alt={att.description ?? labels.audio}
-                            loading="lazy"
-                            className="h-full w-full object-cover opacity-80"
-                          />
-                        </div>
-                      );
-                    }
-                    return null;
-                  })}
+                  {displayStatus.media_attachments.map((att) => (
+                    <MediaAttachment key={att.id} att={att} reducedMotion={reducedMotion} audioLabel={labels.audio} />
+                  ))}
                 </div>
               )}
 
