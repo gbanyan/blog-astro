@@ -77,7 +77,7 @@ function MediaAttachment({
   if ((att.type === 'gifv' || att.type === 'video') && att.url) {
     const gifv = att.type === 'gifv';
     return (
-      <div className="overflow-hidden rounded-md" onClick={(e) => e.stopPropagation()}>
+      <div className="overflow-hidden rounded-md">
         <video
           src={att.url}
           poster={att.preview_url ?? undefined}
@@ -133,7 +133,7 @@ function StatusListContent({ statuses, locale, labels }: { statuses: MastodonSta
         const hasMedia = displayStatus.media_attachments.length > 0;
 
         return (
-          <article key={status.id} className="group/post">
+          <article key={status.id} className="group/post space-y-1.5">
             <a
               href={status.url}
               target="_blank"
@@ -155,30 +155,30 @@ function StatusListContent({ statuses, locale, labels }: { statuses: MastodonSta
               >
                 {truncated}
               </p>
-
-              {/* Media attachments - render images/videos from remote URLs */}
-              {hasMedia && (
-                <div
-                  className={`mt-1.5 grid gap-1 ${
-                    displayStatus.media_attachments.length === 1
-                      ? 'grid-cols-1'
-                      : 'grid-cols-2'
-                  }`}
-                >
-                  {displayStatus.media_attachments.map((att) => (
-                    <MediaAttachment key={att.id} att={att} reducedMotion={reducedMotion} audioLabel={labels.audio} />
-                  ))}
-                </div>
-              )}
-
-              {/* Timestamp */}
-              <time
-                className="type-small block text-slate-500 dark:text-slate-400"
-                dateTime={status.created_at}
-              >
-                {relativeTime}
-              </time>
             </a>
+
+            {/* Media sits outside the link: video controls are interactive
+                content and must not be nested in <a>. */}
+            {hasMedia && (
+              <div
+                className={`mt-1.5 grid gap-1 ${
+                  displayStatus.media_attachments.length === 1
+                    ? 'grid-cols-1'
+                    : 'grid-cols-2'
+                }`}
+              >
+                {displayStatus.media_attachments.map((att) => (
+                  <MediaAttachment key={att.id} att={att} reducedMotion={reducedMotion} audioLabel={labels.audio} />
+                ))}
+              </div>
+            )}
+
+            <time
+              className="type-small block text-slate-500 dark:text-slate-400"
+              dateTime={status.created_at}
+            >
+              {relativeTime}
+            </time>
           </article>
         );
       })}

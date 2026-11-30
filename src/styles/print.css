@@ -20,6 +20,7 @@
   body header:not(main header),
   aside:not(.prose aside),
   .fixed,
+  dialog,
   .footer-cue,
   .giscus-comments,
   .code-block-toolbar,

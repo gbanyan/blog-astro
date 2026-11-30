@@ -38,6 +38,11 @@ export function SiteHeaderSearch({
   // ⌘/Ctrl+K); it then opens itself as soon as the chunk resolves.
   const [hasOpened, setHasOpened] = useState(false);
   const openSearch = useCallback(() => {
+    // ⌘/Ctrl+K stays global: an open modal sheet (mobile nav, drawer) would
+    // keep the search modal inert behind it, so close it first.
+    document
+      .querySelectorAll<HTMLDialogElement>('dialog.modal-sheet[open]')
+      .forEach((dialog) => dialog.close());
     setHasOpened(true);
     setIsSearchOpen(true);
   }, []);

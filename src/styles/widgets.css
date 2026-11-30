@@ -8,6 +8,11 @@
    transitions; browsers without them simply open and close instantly. */
 @layer components {
   .modal-sheet {
+    /* Fixed and stacked even outside the top layer: browsers without the
+       `overlay` transition drop a closing dialog from the top layer at once,
+       and the UA would make it position:absolute for its exit animation. */
+    position: fixed;
+    z-index: 1100;
     /* Reset the UA dialog box; placement comes from utilities. */
     margin: 0;
     padding: 0;

@@ -38,7 +38,7 @@ export function MobileDrawer({
   children,
 }: MobileDrawerProps) {
   const titleId = useId();
-  const { dialogRef, dialogProps } = useNativeModal(open, onClose, { lightDismiss: true });
+  const { dialogRef, dialogProps } = useNativeModal(open && mounted, onClose, { lightDismiss: true });
 
   if (!mounted) return null;
 

@@ -235,7 +235,7 @@ export function SearchModal({
   const locale = getLocaleFromPathname(currentPath);
   const { search, setSearch, results, loading, status } = usePagefindSearch(isOpen, locale);
   const query = search.trim();
-  const settled = !loading && status === 'ready' && query;
+  const settled = !loading && status === 'ready' && query !== '';
 
   const handleSelect = useCallback(
     (url: string) => {

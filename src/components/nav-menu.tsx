@@ -179,7 +179,7 @@ export function NavMenu({ items, labels, currentPath, desktopFrom = 'lg' }: NavM
     desktopQuery.addEventListener('change', onChange);
     return () => desktopQuery.removeEventListener('change', onChange);
   }, [desktopFrom]);
-  const { dialogRef, dialogProps } = useNativeModal(open, close);
+  const { dialogRef, dialogProps } = useNativeModal(open && mounted, close);
 
   const isActive = (item: NavLinkItem) =>
     hasChildren(item)
@@ -369,7 +369,7 @@ export function NavMenu({ items, labels, currentPath, desktopFrom = 'lg' }: NavM
               </button>
             </div>
 
-            <div className="container mx-auto flex flex-1 flex-col px-4 pb-8">
+            <div className="container mx-auto flex min-h-0 flex-1 flex-col px-4 pb-8">
               <nav aria-label={labels.navigationMenu} className="scroll-panel flex flex-1 flex-col gap-2 pt-4">
                 {items.map((item) => renderMobileItem(item))}
               </nav>
