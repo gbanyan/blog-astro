@@ -63,8 +63,6 @@ export function PostLayoutToc({
       icon={<FiList className="h-5 w-5 text-slate-500" />}
       closeLabel={labels.closeTableOfContents}
       side="bottom"
-      backdropZ={1140}
-      panelZ={1150}
     >
       <Suspense fallback={null}>
         <PostToc

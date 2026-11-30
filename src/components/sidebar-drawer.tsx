@@ -1,13 +1,10 @@
 import { FiLayout } from 'react-icons/fi';
 import { clsx } from 'clsx';
 import { DRAWER_TRANSITION_MS, MobileDrawer } from './mobile-drawer';
-import { useDrawer } from '@/lib/use-drawer';
+import { DRAWER_DESKTOP_QUERY, useDrawer } from '@/lib/use-drawer';
 import type { Locale } from '@/lib/i18n/config';
 import { getDictionary } from '@/lib/i18n/dictionaries';
 import { useCallback, useEffect, useRef } from 'react';
-
-/** The drawer and its trigger are `lg:hidden`; at this width the desktop aside shows. */
-const DESKTOP_QUERY = '(min-width: 64rem)'; // Tailwind v4 `lg` (rem follows the user's font size)
 
 interface SidebarDrawerProps {
   locale: Locale;
@@ -58,7 +55,7 @@ export function SidebarDrawer({ locale }: SidebarDrawerProps) {
   // Restore on unmount, and close + restore immediately at the desktop
   // breakpoint so the (now visible) aside is never left empty.
   useEffect(() => {
-    const desktop = window.matchMedia(DESKTOP_QUERY);
+    const desktop = window.matchMedia(DRAWER_DESKTOP_QUERY);
     const onChange = () => {
       if (!desktop.matches) return;
       setOpen(false);

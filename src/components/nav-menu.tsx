@@ -26,8 +26,7 @@ import {
 } from 'react-icons/fi';
 import type { IconType } from 'react-icons';
 import type { Dictionary } from '@/lib/i18n/dictionaries';
-import { useModalDialog } from '@/lib/use-modal-dialog';
-import { useBodyScrollLock } from '@/lib/use-drawer';
+import { autofocusRef, useNativeModal } from '@/lib/use-native-modal';
 import { ariaCurrentFor, isRouteActive } from '@/lib/nav-routes';
 
 export type IconKey =
@@ -167,8 +166,9 @@ export function NavMenu({ items, labels, currentPath, desktopFrom = 'lg' }: NavM
   const close = () => setOpenPathname(null);
   const toggle = () => setOpenPathname((value) => (value === routeKey ? null : routeKey));
 
-  // The overlay and its button are hidden from the desktop breakpoint up;
-  // close the menu there so its scroll lock and aria-expanded don't linger.
+  // The menu button is hidden from the desktop breakpoint up; close the menu
+  // there so the modal (which would block the page) and aria-expanded don't
+  // linger.
   useEffect(() => {
     const desktopQuery = window.matchMedia(DESKTOP_QUERIES[desktopFrom]);
     const onChange = () => {
@@ -179,8 +179,7 @@ export function NavMenu({ items, labels, currentPath, desktopFrom = 'lg' }: NavM
     desktopQuery.addEventListener('change', onChange);
     return () => desktopQuery.removeEventListener('change', onChange);
   }, [desktopFrom]);
-  const { dialogRef, handleKeyDown } = useModalDialog(open, close);
-  useBodyScrollLock(open);
+  const { dialogRef, dialogProps } = useNativeModal(open, close);
 
   const isActive = (item: NavLinkItem) =>
     hasChildren(item)
@@ -344,20 +343,15 @@ export function NavMenu({ items, labels, currentPath, desktopFrom = 'lg' }: NavM
         </div>
       </button>
 
-      {/* Mobile Menu Overlay - Portaled */}
+      {/* Mobile Menu Overlay - native modal dialog, portaled to <body> */}
       {mounted &&
         createPortal(
-          <div
+          <dialog
             ref={dialogRef}
             id={mobileDialogId}
-            className={`fixed inset-0 z-[100] flex flex-col bg-white/95 backdrop-blur-xl transition-all duration-300 ease-snappy dark:bg-gray-950/95 ${desktop.mobileOnly} ${open ? 'visible opacity-100' : 'invisible opacity-0 pointer-events-none'}`}
-            role="dialog"
-            aria-modal={open ? 'true' : undefined}
+            className="modal-sheet modal-sheet-fade inset-0 h-full w-full flex-col border-0 bg-white/95 backdrop-blur-xl open:flex dark:bg-gray-950/95"
             aria-label={labels.navigationMenu}
-            aria-hidden={!open}
-            inert={!open}
-            tabIndex={-1}
-            onKeyDown={handleKeyDown}
+            {...dialogProps}
           >
             {/* Close button area */}
             <div className="flex items-center justify-end px-4 py-3">
@@ -366,7 +360,7 @@ export function NavMenu({ items, labels, currentPath, desktopFrom = 'lg' }: NavM
                 className="inline-flex h-10 w-10 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-accent-textDark"
                 onClick={close}
                 aria-label={labels.closeMenu}
-                data-dialog-initial-focus
+                ref={autofocusRef}
               >
                 <div className="relative h-5 w-5">
                   <span className="absolute left-0 top-1/2 h-0.5 w-5 -translate-y-1/2 rotate-45 bg-current" />
@@ -384,7 +378,7 @@ export function NavMenu({ items, labels, currentPath, desktopFrom = 'lg' }: NavM
                 <p>{labels.copyright.replace('{year}', String(new Date().getFullYear()))}</p>
               </div>
             </div>
-          </div>,
+          </dialog>,
           document.body
         )}
 

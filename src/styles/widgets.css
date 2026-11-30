@@ -2,6 +2,101 @@
    Mastodon skeleton, reading progress, search backdrop, component-layer
    typography helpers. Partial of globals.css. */
 
+/* Native modal <dialog> sheets (mobile nav overlay, mobile drawers). In the
+   components layer so utilities (position, size, colours) override it. The
+   open/close motion uses @starting-style plus discrete display/overlay
+   transitions; browsers without them simply open and close instantly. */
+@layer components {
+  .modal-sheet {
+    /* Reset the UA dialog box; placement comes from utilities. */
+    margin: 0;
+    padding: 0;
+    max-width: none;
+    max-height: none;
+    color: inherit;
+    /* Background scroll lock without touching <body> (progressive: browsers
+       that only honour it on overflowing containers still trap scroll
+       inside a scrolling sheet). */
+    overscroll-behavior: contain;
+    transition-property: translate, opacity, display, overlay;
+    transition-duration: 300ms;
+    transition-timing-function: var(--ease-snappy);
+    transition-behavior: allow-discrete;
+
+    &::backdrop {
+      overflow: hidden;
+      overscroll-behavior: contain;
+      background: transparent;
+      opacity: 0;
+      transition-property: opacity, display, overlay;
+      transition-duration: 300ms;
+      transition-behavior: allow-discrete;
+    }
+
+    &[open]::backdrop {
+      opacity: 1;
+    }
+
+    @starting-style {
+      &[open]::backdrop {
+        opacity: 0;
+      }
+    }
+
+    /* No sliding under reduced motion; fades are kept. */
+    @media (prefers-reduced-motion: reduce) {
+      transition-property: opacity, display, overlay;
+    }
+  }
+
+  .modal-sheet-dim::backdrop {
+    background: rgb(0 0 0 / 0.4);
+    backdrop-filter: blur(4px);
+  }
+
+  .modal-sheet-right {
+    translate: 100% 0;
+
+    &[open] {
+      translate: 0 0;
+    }
+
+    @starting-style {
+      &[open] {
+        translate: 100% 0;
+      }
+    }
+  }
+
+  .modal-sheet-bottom {
+    translate: 0 100%;
+
+    &[open] {
+      translate: 0 0;
+    }
+
+    @starting-style {
+      &[open] {
+        translate: 0 100%;
+      }
+    }
+  }
+
+  .modal-sheet-fade {
+    opacity: 0;
+
+    &[open] {
+      opacity: 1;
+    }
+
+    @starting-style {
+      &[open] {
+        opacity: 0;
+      }
+    }
+  }
+}
+
 @keyframes fade-in-up {
   0% { opacity: 0; transform: translateY(8px) scale(0.98); }
   100% { opacity: 1; transform: translateY(0) scale(1); }
