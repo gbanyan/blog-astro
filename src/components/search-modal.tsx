@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { navigate } from 'astro:transitions/client';
 import { Command } from 'cmdk';
 import { FiSearch, FiHome, FiFileText, FiTag, FiBook } from 'react-icons/fi';
 import { cn } from '@/lib/utils';
 import { getLocaleFromPathname, type SupportedLocale } from '@/lib/locale-switcher';
+import { escapeHtml, highlightPlain, localizeInternalUrl } from '@/lib/search-results';
 import type { Dictionary } from '@/lib/i18n/dictionaries';
 
 interface PagefindResult {
@@ -16,11 +18,22 @@ interface PagefindResult {
   matchedMetaFields?: string[];
 }
 
+interface PagefindApi {
+  init: () => void;
+  options: (opts: { bundlePath: string }) => Promise<void>;
+  preload: (query: string) => void;
+  debouncedSearch: (
+    query: string,
+    opts: object,
+    debounceMs: number
+  ) => Promise<{ results: { data: () => Promise<PagefindResult> }[] } | null>;
+}
+
 interface QuickAction {
   id: string;
   title: string;
   url: string;
-  icon: React.ReactNode;
+  icon: ReactNode;
 }
 
 interface SearchModalProps {
@@ -35,114 +48,59 @@ interface SearchModalProps {
 
 type PagefindStatus = 'idle' | 'ready' | 'error';
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+const GROUP_CLASS =
+  '[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-slate-500 [&_[cmdk-group-heading]]:dark:text-slate-400';
+const MARK_CLASS =
+  '[&_mark]:bg-yellow-200 [&_mark]:font-semibold [&_mark]:text-slate-900 dark:[&_mark]:bg-yellow-600 dark:[&_mark]:text-slate-100';
+const STATUS_CLASS = 'py-8 text-center text-sm text-slate-500 dark:text-slate-400';
 
-/** Highlight query terms in plain text; returns safe HTML. */
-function highlightPlain(text: string, query: string): string {
-  const escaped = escapeHtml(text);
-  const terms = query
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  if (terms.length === 0) return escaped;
-  const re = new RegExp(`(${terms.join('|')})`, 'gi');
-  return escaped.replace(re, '<mark>$1</mark>');
-}
-
-function localizeInternalUrl(rawUrl: string, locale: SupportedLocale): string {
-  if (!rawUrl.startsWith('/') || rawUrl.startsWith('//')) return rawUrl;
-  // Pagefind indexes directory output (`/blog/x/`); canonical URLs have no
-  // trailing slash, and the slashed form costs a redirect on every click.
-  const url = rawUrl.length > 1 ? rawUrl.replace(/\/+$/, '') : rawUrl;
-
-  const withoutEnglishPrefix =
-    url === '/en'
-      ? '/'
-      : url.startsWith('/en/')
-        ? url.slice('/en'.length)
-        : url;
-
-  if (locale === 'en') {
-    return url === '/en' || url.startsWith('/en/')
-      ? url
-      : withoutEnglishPrefix === '/'
-        ? '/en'
-        : `/en${withoutEnglishPrefix}`;
-  }
-
-  return withoutEnglishPrefix || '/';
-}
-
-export function SearchModal({
-  isOpen,
-  onClose,
-  recentPosts = [],
-  labels,
-  errorLabel,
-  currentPath,
-}: SearchModalProps) {
-  const locale = getLocaleFromPathname(currentPath);
+/**
+ * Loads Pagefind while the modal is open (read-only consumer — does not
+ * alter the index) and runs a debounced, cancellable search for `search`.
+ * Closing the modal resets the query and results.
+ */
+function usePagefindSearch(isOpen: boolean, locale: SupportedLocale) {
   const [search, setSearch] = useState('');
   const [results, setResults] = useState<PagefindResult[]>([]);
   const [loading, setLoading] = useState(false);
-  const [pagefindStatus, setPagefindStatus] = useState<PagefindStatus>('idle');
-  const pagefindRef = useRef<{
-    init: () => void;
-    options: (opts: { bundlePath: string }) => Promise<void>;
-    preload: (query: string) => void;
-    debouncedSearch: (
-      query: string,
-      opts: object,
-      debounceMs: number
-    ) => Promise<{ results: { data: () => Promise<PagefindResult> }[] } | null>;
-  } | null>(null);
+  const [status, setStatus] = useState<PagefindStatus>('idle');
+  const pagefindRef = useRef<PagefindApi | null>(null);
 
-  // Initialize Pagefind when modal opens (read-only consumer — does not alter index)
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
 
-    const loadPagefind = async () => {
+    (async () => {
       try {
         const pagefindUrl = `${window.location.origin}/_pagefind/pagefind.js`;
         // Runtime-selected module specifier (absolute URL from the current
         // origin); the bundle is built by the pagefind CLI, not by Vite.
-        const pagefind = await import(/* @vite-ignore */ pagefindUrl);
+        const pagefind: PagefindApi = await import(/* @vite-ignore */ pagefindUrl);
         // bundlePath must match public/_pagefind copy from build script
         await pagefind.options({ bundlePath: '/_pagefind/' });
         if (cancelled) return;
         await pagefind.init();
         if (cancelled) return;
         pagefindRef.current = pagefind;
-        setPagefindStatus('ready');
+        setStatus('ready');
       } catch (error) {
         console.error('Failed to load Pagefind:', error);
-        if (!cancelled) setPagefindStatus('error');
+        if (!cancelled) setStatus('error');
       }
-    };
-
-    loadPagefind();
+    })();
 
     return () => {
       cancelled = true;
       pagefindRef.current = null;
-      setPagefindStatus('idle');
+      setStatus('idle');
       setSearch('');
       setResults([]);
     };
   }, [isOpen]);
 
-  // Debounced search when user types
   useEffect(() => {
     const query = search.trim();
-    if (!query || pagefindStatus !== 'ready' || !pagefindRef.current) {
+    if (!query || status !== 'ready' || !pagefindRef.current) {
       setResults([]);
       setLoading(false);
       return;
@@ -160,22 +118,16 @@ export function SearchModal({
         const searchResult = await pagefind.debouncedSearch(query, {}, 300);
         if (searchResult === null || cancelled) return; // Superseded by newer search
 
-        const dataPromises = searchResult.results.slice(0, 10).map((r) => r.data());
-        const items = await Promise.all(dataPromises);
+        const items = await Promise.all(searchResult.results.slice(0, 10).map((r) => r.data()));
         if (cancelled) return;
-        setResults(
-          items.map((item) => ({
-            ...item,
-            url: localizeInternalUrl(item.url, locale),
-          }))
-        );
+        setResults(items.map((item) => ({ ...item, url: localizeInternalUrl(item.url, locale) })));
         setLoading(false);
       } catch (error) {
         console.error('Pagefind search failed:', error);
         if (!cancelled) {
           setResults([]);
           setLoading(false);
-          setPagefindStatus('error');
+          setStatus('error');
         }
       }
     }, 300);
@@ -184,7 +136,106 @@ export function SearchModal({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [search, pagefindStatus, locale]);
+  }, [search, status, locale]);
+
+  return { search, setSearch, results, loading, status };
+}
+
+function QuickActionGroup({
+  heading,
+  actions,
+  onSelect,
+}: {
+  heading: string;
+  actions: QuickAction[];
+  onSelect: (url: string) => void;
+}) {
+  return (
+    <Command.Group heading={heading} className={GROUP_CLASS}>
+      {actions.map((action) => (
+        <Command.Item
+          key={action.id}
+          value={`${action.title} ${action.url}`}
+          onSelect={() => onSelect(action.url)}
+          className={cn(
+            'flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-700 outline-none transition-colors',
+            'data-[selected=true]:bg-slate-100 data-[selected=true]:text-slate-900',
+            'dark:text-slate-300 dark:data-[selected=true]:bg-slate-800 dark:data-[selected=true]:text-slate-100 dark:hover:text-accent-textDark'
+          )}
+        >
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+            {action.icon}
+          </span>
+          <span className="truncate">{action.title}</span>
+        </Command.Item>
+      ))}
+    </Command.Group>
+  );
+}
+
+function SearchResultItem({
+  result,
+  query,
+  labels,
+  onSelect,
+}: {
+  result: PagefindResult;
+  query: string;
+  labels: Dictionary['search'];
+  onSelect: (url: string) => void;
+}) {
+  const title = result.meta?.title ?? result.url;
+  const matchedMeta = result.matchedMetaFields ?? [];
+  // Only the first matched meta field is shown as a badge.
+  const badge = matchedMeta
+    .map((field) => (field === 'title' ? labels.titleMatches : field === 'tags' ? labels.tagsMatches : undefined))
+    .find(Boolean);
+  const titleHtml = matchedMeta.includes('title') ? highlightPlain(title, query) : escapeHtml(title);
+  const excerptHtml =
+    result.excerpt || (result.plain_excerpt ? highlightPlain(result.plain_excerpt, query) : null);
+
+  return (
+    <Command.Item
+      value={`${title} ${result.url}`}
+      onSelect={() => onSelect(result.url)}
+      className={cn(
+        'flex cursor-pointer flex-col gap-0.5 rounded-lg px-3 py-2.5 outline-none transition-colors',
+        'data-[selected=true]:bg-slate-100 dark:data-[selected=true]:bg-slate-800 dark:hover:text-accent-textDark'
+      )}
+    >
+      <span className="flex items-center gap-2">
+        <span
+          className={`truncate text-sm font-medium text-slate-900 dark:text-slate-100 ${MARK_CLASS}`}
+          dangerouslySetInnerHTML={{ __html: titleHtml }}
+        />
+        {badge && (
+          <span className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent-textLight dark:bg-slate-700 dark:text-slate-300">
+            {badge}
+          </span>
+        )}
+      </span>
+      {excerptHtml && (
+        <span
+          className={`line-clamp-2 text-xs text-slate-500 dark:text-slate-400 ${MARK_CLASS}`}
+          dangerouslySetInnerHTML={{ __html: excerptHtml }}
+        />
+      )}
+    </Command.Item>
+  );
+}
+
+export function SearchModal({
+  isOpen,
+  onClose,
+  recentPosts = [],
+  labels,
+  errorLabel,
+  currentPath,
+}: SearchModalProps) {
+  const locale = getLocaleFromPathname(currentPath);
+  const { search, setSearch, results, loading, status } = usePagefindSearch(isOpen, locale);
+  const query = search.trim();
+  const settled = !loading && status === 'ready' && query;
 
   const handleSelect = useCallback(
     (url: string) => {
@@ -196,18 +247,8 @@ export function SearchModal({
 
   const navActions: QuickAction[] = [
     { id: 'home', title: labels.home, url: localizeInternalUrl('/', locale), icon: <FiHome className="size-4" /> },
-    {
-      id: 'blog',
-      title: labels.blog,
-      url: localizeInternalUrl('/blog', locale),
-      icon: <FiFileText className="size-4" />,
-    },
-    {
-      id: 'tags',
-      title: labels.tags,
-      url: localizeInternalUrl('/tags', locale),
-      icon: <FiTag className="size-4" />,
-    },
+    { id: 'blog', title: labels.blog, url: localizeInternalUrl('/blog', locale), icon: <FiFileText className="size-4" /> },
+    { id: 'tags', title: labels.tags, url: localizeInternalUrl('/tags', locale), icon: <FiTag className="size-4" /> },
   ];
 
   const recentPostActions: QuickAction[] = recentPosts.map((p) => ({
@@ -236,119 +277,43 @@ export function SearchModal({
       </div>
 
       <Command.List className="scroll-panel max-h-[min(60vh,400px)] p-2">
-        {search.trim() && (pagefindStatus === 'idle' || loading) && (
+        {query && (status === 'idle' || loading) && (
           <Command.Loading className="flex items-center justify-center py-8 text-sm text-slate-500 dark:text-slate-400">
             {labels.searching}
           </Command.Loading>
         )}
 
-        {search.trim() && pagefindStatus === 'error' && (
-          <div className="py-8 text-center text-sm text-slate-500 dark:text-slate-400" role="status">
+        {query && status === 'error' && (
+          <div className={STATUS_CLASS} role="status">
             {errorLabel}
           </div>
         )}
 
-        {!loading && !search.trim() && (
+        {!loading && !query && (
           <>
-            <Command.Group heading={labels.navigation} className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-slate-500 [&_[cmdk-group-heading]]:dark:text-slate-400">
-              {navActions.map((action) => (
-                <Command.Item
-                  key={action.id}
-                  value={`${action.title} ${action.url}`}
-                  onSelect={() => handleSelect(action.url)}
-                  className={cn(
-                    'flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-700 outline-none transition-colors',
-                    'data-[selected=true]:bg-slate-100 data-[selected=true]:text-slate-900',
-                    'dark:text-slate-300 dark:data-[selected=true]:bg-slate-800 dark:data-[selected=true]:text-slate-100 dark:hover:text-accent-textDark'
-                  )}
-                >
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                    {action.icon}
-                  </span>
-                  <span className="truncate">{action.title}</span>
-                </Command.Item>
-              ))}
-            </Command.Group>
+            <QuickActionGroup heading={labels.navigation} actions={navActions} onSelect={handleSelect} />
             {recentPostActions.length > 0 && (
-              <Command.Group heading={labels.recentPosts} className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-slate-500 [&_[cmdk-group-heading]]:dark:text-slate-400">
-                {recentPostActions.map((action) => (
-                  <Command.Item
-                    key={action.id}
-                    value={`${action.title} ${action.url}`}
-                    onSelect={() => handleSelect(action.url)}
-                    className={cn(
-                      'flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-700 outline-none transition-colors',
-                      'data-[selected=true]:bg-slate-100 data-[selected=true]:text-slate-900',
-                      'dark:text-slate-300 dark:data-[selected=true]:bg-slate-800 dark:data-[selected=true]:text-slate-100 dark:hover:text-accent-textDark'
-                    )}
-                  >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                      {action.icon}
-                    </span>
-                    <span className="truncate">{action.title}</span>
-                  </Command.Item>
-                ))}
-              </Command.Group>
+              <QuickActionGroup heading={labels.recentPosts} actions={recentPostActions} onSelect={handleSelect} />
             )}
           </>
         )}
 
-        {!loading && pagefindStatus === 'ready' && search.trim() && results.length > 0 && (
-          <Command.Group heading={labels.searchResults} className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-slate-500 [&_[cmdk-group-heading]]:dark:text-slate-400">
-            {results.map((result, i) => {
-              const title = result.meta?.title ?? result.url;
-              const matchedMeta = result.matchedMetaFields ?? [];
-              const titleMatched = matchedMeta.includes('title');
-              const metaBadges = matchedMeta
-                .map((field) =>
-                  field === 'title' ? labels.titleMatches : field === 'tags' ? labels.tagsMatches : undefined
-                )
-                .filter(Boolean);
-              const excerptHtml = result.excerpt
-                ? result.excerpt
-                : result.plain_excerpt
-                  ? highlightPlain(result.plain_excerpt, search)
-                  : null;
-
-              return (
-                <Command.Item
-                  key={`${result.url}-${i}`}
-                  value={`${title} ${result.url}`}
-                  onSelect={() => handleSelect(result.url)}
-                  className={cn(
-                    'flex cursor-pointer flex-col gap-0.5 rounded-lg px-3 py-2.5 outline-none transition-colors',
-                    'data-[selected=true]:bg-slate-100 dark:data-[selected=true]:bg-slate-800 dark:hover:text-accent-textDark'
-                  )}
-                >
-                  <span className="flex items-center gap-2">
-                    <span
-                      className="truncate text-sm font-medium text-slate-900 dark:text-slate-100 [&_mark]:bg-yellow-200 [&_mark]:font-semibold [&_mark]:text-slate-900 dark:[&_mark]:bg-yellow-600 dark:[&_mark]:text-slate-100"
-                      dangerouslySetInnerHTML={{
-                        __html: titleMatched ? highlightPlain(title, search) : escapeHtml(title),
-                      }}
-                    />
-                    {metaBadges.length > 0 && (
-                      <span className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent-textLight dark:bg-slate-700 dark:text-slate-300">
-                        {metaBadges[0]}
-                      </span>
-                    )}
-                  </span>
-                  {excerptHtml && (
-                    <span
-                      className="line-clamp-2 text-xs text-slate-500 dark:text-slate-400 [&_mark]:bg-yellow-200 [&_mark]:font-semibold [&_mark]:text-slate-900 dark:[&_mark]:bg-yellow-600 dark:[&_mark]:text-slate-100"
-                      dangerouslySetInnerHTML={{ __html: excerptHtml }}
-                    />
-                  )}
-                </Command.Item>
-              );
-            })}
+        {settled && results.length > 0 && (
+          <Command.Group heading={labels.searchResults} className={GROUP_CLASS}>
+            {results.map((result, i) => (
+              <SearchResultItem
+                key={`${result.url}-${i}`}
+                result={result}
+                query={search}
+                labels={labels}
+                onSelect={handleSelect}
+              />
+            ))}
           </Command.Group>
         )}
 
-        {!loading && pagefindStatus === 'ready' && search.trim() && results.length === 0 && (
-          <Command.Empty className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
-            {labels.noResults}
-          </Command.Empty>
+        {settled && results.length === 0 && (
+          <Command.Empty className={STATUS_CLASS}>{labels.noResults}</Command.Empty>
         )}
       </Command.List>
 
