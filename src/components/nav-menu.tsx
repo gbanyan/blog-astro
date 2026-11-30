@@ -27,6 +27,8 @@ import {
 import type { IconType } from 'react-icons';
 import type { Dictionary } from '@/lib/i18n/dictionaries';
 import { useModalDialog } from '@/lib/use-modal-dialog';
+import { useBodyScrollLock } from '@/lib/use-drawer';
+import { ariaCurrentFor, isRouteActive } from '@/lib/nav-routes';
 
 export type IconKey =
   | 'home'
@@ -86,33 +88,84 @@ interface NavMenuProps {
   currentPath: string;
 }
 
-function normalizeRoutePath(path: string): string {
-  return (
-    path
-      .split(/[?#]/, 1)[0]
-      .replace(/^\/(?:zh-TW|en)(?=\/|$)/, '')
-      .replace(/\/$/, '') || '/'
-  );
-}
+const ACTIVE_ITEM_CLASS = 'bg-accent-soft text-accent-textLight dark:bg-slate-800 dark:text-accent-textDark';
+const DESKTOP_IDLE_CLASS = 'text-slate-600 dark:text-slate-200';
+const MOBILE_IDLE_CLASS = 'text-slate-700 dark:text-slate-200';
+const MOBILE_ROW_CLASS =
+  'flex w-full items-center rounded-xl px-4 py-3 text-base font-medium transition-colors active:bg-slate-100 dark:active:bg-slate-800 dark:hover:text-accent-textDark';
+
+const iconFor = (key: IconKey): IconType => ICON_MAP[key] ?? FiFile;
+const hasChildren = (item: NavLinkItem) => (item.children?.length ?? 0) > 0;
+const domIdPart = (key: string) => encodeURIComponent(key).replaceAll('%', '');
 
 const subscribeToClientMount = () => () => {};
+
+/**
+ * Desktop dropdown disclosure: opens on hover (closing after a short grace
+ * period on leave) and on click/keyboard. A pointer click on a hover-opened
+ * dropdown keeps it open; keyboard activation (Enter/Space → click with
+ * `detail === 0`) always toggles. Escape closes and refocuses the trigger.
+ */
+function useDesktopDropdowns() {
+  const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
+  const closeTimer = useRef<number | null>(null);
+  // Which dropdown (if any) is open because of pointer hover.
+  const hoverOpened = useRef<string | null>(null);
+
+  const clearCloseTimer = () => {
+    if (closeTimer.current) {
+      clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  };
+
+  const groupProps = (key: string) => ({
+    onMouseEnter: () => {
+      if (activeDropdown !== key) hoverOpened.current = key;
+      clearCloseTimer();
+      setActiveDropdown(key);
+    },
+    onMouseLeave: () => {
+      hoverOpened.current = null;
+      clearCloseTimer();
+      closeTimer.current = window.setTimeout(() => setActiveDropdown(null), 180);
+    },
+    onBlur: (event: FocusEvent<HTMLDivElement>) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node)) setActiveDropdown(null);
+    },
+    onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.key !== 'Escape' || activeDropdown === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      clearCloseTimer();
+      hoverOpened.current = null;
+      setActiveDropdown(null);
+      event.currentTarget.querySelector<HTMLButtonElement>('button[aria-controls]')?.focus();
+    },
+  });
+
+  const onTriggerClick = (key: string, event: ReactMouseEvent<HTMLButtonElement>) => {
+    clearCloseTimer();
+    const keepHoverOpen = event.detail > 0 && hoverOpened.current === key && activeDropdown === key;
+    hoverOpened.current = null;
+    if (!keepHoverOpen) setActiveDropdown((current) => (current === key ? null : key));
+  };
+
+  return { activeDropdown, groupProps, onTriggerClick };
+}
 
 export function NavMenu({ items, labels, currentPath, desktopFrom = 'lg' }: NavMenuProps) {
   const desktop = DESKTOP_CLASSES[desktopFrom];
   const [openPathname, setOpenPathname] = useState<string | null>(null);
-  const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
   const [expandedMobileItems, setExpandedMobileItems] = useState<string[]>([]);
-  const closeTimer = useRef<number | null>(null);
-  // Which dropdown (if any) is open because of pointer hover; a mouse click
-  // on its trigger then keeps it open instead of toggling it shut.
-  const hoverOpened = useRef<string | null>(null);
+  const { activeDropdown, groupProps, onTriggerClick } = useDesktopDropdowns();
   const menuId = useId();
   const mobileDialogId = `${menuId}-mobile-navigation`;
   const routeKey = currentPath || '/';
   const open = openPathname === routeKey;
   const mounted = useSyncExternalStore(subscribeToClientMount, () => true, () => false);
-  const normalizedCurrentPath = normalizeRoutePath(routeKey);
   const close = () => setOpenPathname(null);
+  const toggle = () => setOpenPathname((value) => (value === routeKey ? null : routeKey));
 
   // The overlay and its button are hidden from the desktop breakpoint up;
   // close the menu there so its scroll lock and aria-expanded don't linger.
@@ -127,95 +180,12 @@ export function NavMenu({ items, labels, currentPath, desktopFrom = 'lg' }: NavM
     return () => desktopQuery.removeEventListener('change', onChange);
   }, [desktopFrom]);
   const { dialogRef, handleKeyDown } = useModalDialog(open, close);
+  useBodyScrollLock(open);
 
-  const isRouteActive = (href?: string) => {
-    if (!href) return false;
-    const targetPath = normalizeRoutePath(href);
-
-    return targetPath === '/'
-      ? normalizedCurrentPath === '/'
-      : normalizedCurrentPath === targetPath || normalizedCurrentPath.startsWith(`${targetPath}/`);
-  };
-
-  const getAriaCurrent = (href?: string): 'page' | 'location' | undefined => {
-    if (!href) return undefined;
-    const targetPath = normalizeRoutePath(href);
-    if (normalizedCurrentPath === targetPath) return 'page';
-    return isRouteActive(href) ? 'location' : undefined;
-  };
-
-  const isGroupActive = (item: NavLinkItem) =>
-    item.children?.some((child) => isRouteActive(child.href)) ?? false;
-
-  // Lock body scroll when menu is open
-  useEffect(() => {
-    if (open) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [open]);
-
-  const toggle = () => setOpenPathname((value) => (value === routeKey ? null : routeKey));
-
-  const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node)) {
-      setActiveDropdown(null);
-    }
-  };
-
-  const clearCloseTimer = () => {
-    if (closeTimer.current) {
-      clearTimeout(closeTimer.current);
-      closeTimer.current = null;
-    }
-  };
-
-  const openDropdown = (key: string) => {
-    clearCloseTimer();
-    setActiveDropdown(key);
-  };
-
-  const openDropdownOnHover = (key: string) => {
-    if (activeDropdown !== key) hoverOpened.current = key;
-    openDropdown(key);
-  };
-
-  const scheduleCloseOnLeave = () => {
-    hoverOpened.current = null;
-    scheduleCloseDropdown();
-  };
-
-  // Disclosure toggle: keyboard activation (Enter/Space → click with
-  // `detail === 0`) always toggles; a pointer click on a hover-opened
-  // dropdown keeps it open.
-  const handleTriggerClick = (key: string, event: ReactMouseEvent<HTMLButtonElement>) => {
-    clearCloseTimer();
-    if (event.detail > 0 && hoverOpened.current === key && activeDropdown === key) {
-      hoverOpened.current = null;
-      return;
-    }
-    hoverOpened.current = null;
-    setActiveDropdown((current) => (current === key ? null : key));
-  };
-
-  const handleDropdownKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape' || activeDropdown === null) return;
-    event.preventDefault();
-    event.stopPropagation();
-    clearCloseTimer();
-    hoverOpened.current = null;
-    setActiveDropdown(null);
-    event.currentTarget.querySelector<HTMLButtonElement>('button[aria-controls]')?.focus();
-  };
-
-  const scheduleCloseDropdown = () => {
-    clearCloseTimer();
-    closeTimer.current = window.setTimeout(() => setActiveDropdown(null), 180);
-  };
+  const isActive = (item: NavLinkItem) =>
+    hasChildren(item)
+      ? item.children!.some((child) => isRouteActive(routeKey, child.href))
+      : isRouteActive(routeKey, item.href);
 
   const toggleMobileItem = (key: string) => {
     setExpandedMobileItems((prev) =>
@@ -224,51 +194,47 @@ export function NavMenu({ items, labels, currentPath, desktopFrom = 'lg' }: NavM
   };
 
   const renderDesktopChild = (item: NavLinkItem) => {
-    const Icon = ICON_MAP[item.iconKey] ?? FiFile;
-    const isActive = isRouteActive(item.href);
-    return item.href ? (
+    if (!item.href) return null;
+    const Icon = iconFor(item.iconKey);
+    const active = isActive(item);
+    return (
       <a
         key={item.key}
         href={item.href}
-        aria-current={getAriaCurrent(item.href)}
-        className={`motion-link inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm hover:bg-slate-100 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 dark:hover:bg-slate-800 dark:hover:text-accent-textDark ${
-          isActive
-            ? 'bg-accent-soft text-accent-textLight dark:bg-slate-800 dark:text-accent-textDark'
-            : 'text-slate-600 dark:text-slate-200'
-        }`}
+        aria-current={ariaCurrentFor(routeKey, item.href)}
+        className={`motion-link inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm hover:bg-slate-100 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 dark:hover:bg-slate-800 dark:hover:text-accent-textDark ${active ? ACTIVE_ITEM_CLASS : DESKTOP_IDLE_CLASS}`}
         onClick={close}
       >
-        <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-accent' : 'text-slate-400'}`} />
+        <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-accent' : 'text-slate-400'}`} />
         <span className="whitespace-nowrap">{item.label}</span>
       </a>
-    ) : null;
+    );
   };
 
   const renderMobileItem = (item: NavLinkItem, depth = 0) => {
-    const Icon = ICON_MAP[item.iconKey] ?? FiFile;
-    const hasChildren = item.children && item.children.length > 0;
-    const isExpanded = expandedMobileItems.includes(item.key);
-    const groupId = `${menuId}-mobile-group-${depth}-${encodeURIComponent(item.key).replaceAll('%', '')}`;
-    const isActive = hasChildren ? isGroupActive(item) : isRouteActive(item.href);
+    const Icon = iconFor(item.iconKey);
+    const active = isActive(item);
+    const rowState = active ? ACTIVE_ITEM_CLASS : MOBILE_IDLE_CLASS;
+    const label = (
+      <>
+        <Icon className={`h-5 w-5 shrink-0 ${active ? 'text-accent' : 'text-slate-400'}`} />
+        <span className="whitespace-nowrap">{item.label}</span>
+      </>
+    );
 
-    if (hasChildren) {
+    if (hasChildren(item)) {
+      const isExpanded = expandedMobileItems.includes(item.key);
+      const groupId = `${menuId}-mobile-group-${depth}-${domIdPart(item.key)}`;
       return (
         <div key={item.key} className="flex flex-col">
           <button
             type="button"
             onClick={() => toggleMobileItem(item.key)}
-            className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-base font-medium transition-colors active:bg-slate-100 dark:active:bg-slate-800 dark:hover:text-accent-textDark ${
-              isActive
-                ? 'bg-accent-soft text-accent-textLight dark:bg-slate-800 dark:text-accent-textDark'
-                : 'text-slate-700 dark:text-slate-200'
-            }`}
+            className={`${MOBILE_ROW_CLASS} justify-between ${rowState}`}
             aria-expanded={isExpanded}
             aria-controls={groupId}
           >
-            <div className="flex items-center gap-3">
-              <Icon className={`h-5 w-5 shrink-0 ${isActive ? 'text-accent' : 'text-slate-400'}`} />
-              <span className="whitespace-nowrap">{item.label}</span>
-            </div>
+            <div className="flex items-center gap-3">{label}</div>
             <FiChevronRight
               className={`h-5 w-5 text-slate-400 transition-transform duration-200 ${isExpanded ? 'rotate-90' : ''}`}
             />
@@ -289,22 +255,69 @@ export function NavMenu({ items, labels, currentPath, desktopFrom = 'lg' }: NavM
       );
     }
 
-    return item.href ? (
+    if (!item.href) return null;
+    return (
       <a
         key={item.key}
         href={item.href}
-        aria-current={getAriaCurrent(item.href)}
-        className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-base font-medium transition-colors active:bg-slate-100 dark:active:bg-slate-800 dark:hover:text-accent-textDark ${
-          isActive
-            ? 'bg-accent-soft text-accent-textLight dark:bg-slate-800 dark:text-accent-textDark'
-            : 'text-slate-700 dark:text-slate-200'
-        }`}
+        aria-current={ariaCurrentFor(routeKey, item.href)}
+        className={`${MOBILE_ROW_CLASS} gap-3 ${rowState}`}
         onClick={close}
       >
-        <Icon className={`h-5 w-5 shrink-0 ${isActive ? 'text-accent' : 'text-slate-400'}`} />
-        <span className="whitespace-nowrap">{item.label}</span>
+        {label}
       </a>
-    ) : null;
+    );
+  };
+
+  const renderDesktopItem = (item: NavLinkItem) => {
+    const Icon = iconFor(item.iconKey);
+    const active = isActive(item);
+
+    if (hasChildren(item)) {
+      const isOpen = activeDropdown === item.key;
+      const dropdownId = `${menuId}-desktop-group-${domIdPart(item.key)}`;
+      return (
+        <div key={item.key} className="group relative" {...groupProps(item.key)}>
+          <button
+            type="button"
+            className={`motion-link type-nav inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 dark:hover:text-accent-textDark ${active ? ACTIVE_ITEM_CLASS : DESKTOP_IDLE_CLASS}`}
+            aria-expanded={isOpen}
+            aria-controls={dropdownId}
+            onClick={(event) => onTriggerClick(item.key, event)}
+          >
+            <Icon className="h-3.5 w-3.5 shrink-0 text-slate-400 transition group-hover:text-accent dark:group-hover:text-accent" />
+            <span className="whitespace-nowrap">{item.label}</span>
+            <FiChevronDown className="h-3 w-3 shrink-0 text-slate-400 transition group-hover:text-accent dark:group-hover:text-accent" />
+          </button>
+
+          <div
+            id={dropdownId}
+            className={`absolute left-0 top-full z-50 hidden min-w-[12rem] rounded-2xl border border-slate-200 bg-white p-2 shadow-lg transition duration-200 ease-snappy dark:border-slate-800 dark:bg-slate-900 ${desktop.dropdown} ${isOpen ? 'pointer-events-auto translate-y-2 opacity-100' : 'pointer-events-none translate-y-1 opacity-0'}`}
+            aria-hidden={!isOpen}
+            inert={!isOpen}
+          >
+            <div className="flex flex-col gap-1">
+              {item.children!.map(renderDesktopChild)}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (!item.href) return null;
+    return (
+      <a
+        key={item.key}
+        href={item.href}
+        aria-current={ariaCurrentFor(routeKey, item.href)}
+        className={`motion-link type-nav group relative inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 dark:hover:text-accent-textDark ${active ? ACTIVE_ITEM_CLASS : DESKTOP_IDLE_CLASS}`}
+        onClick={close}
+      >
+        <Icon className={`h-3.5 w-3.5 shrink-0 transition group-hover:text-accent ${active ? 'text-accent' : 'text-slate-400'}`} />
+        <span className="whitespace-nowrap">{item.label}</span>
+        <span className={`absolute inset-x-3 -bottom-0.5 h-px origin-left bg-accent transition duration-180 ease-snappy group-hover:scale-x-100 ${active ? 'scale-x-100' : 'scale-x-0'}`} aria-hidden="true" />
+      </a>
+    );
   };
 
   return (
@@ -377,72 +390,7 @@ export function NavMenu({ items, labels, currentPath, desktopFrom = 'lg' }: NavM
 
       {/* Desktop Menu */}
       <nav aria-label={labels.mainNavigation} className={desktop.nav}>
-        {items.map((item) => {
-          if (item.children && item.children.length > 0) {
-            const Icon = ICON_MAP[item.iconKey] ?? FiFile;
-            const isOpen = activeDropdown === item.key;
-            const dropdownId = `${menuId}-desktop-group-${encodeURIComponent(item.key).replaceAll('%', '')}`;
-            const isActive = isGroupActive(item);
-            return (
-              <div
-                key={item.key}
-                className="group relative"
-                onMouseEnter={() => openDropdownOnHover(item.key)}
-                onMouseLeave={scheduleCloseOnLeave}
-                onBlur={handleBlur}
-                onKeyDown={handleDropdownKeyDown}
-              >
-                <button
-                  type="button"
-                  className={`motion-link type-nav inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 dark:hover:text-accent-textDark ${
-                    isActive
-                      ? 'bg-accent-soft text-accent-textLight dark:bg-slate-800 dark:text-accent-textDark'
-                      : 'text-slate-600 dark:text-slate-200'
-                  }`}
-                  aria-expanded={isOpen}
-                  aria-controls={dropdownId}
-                  onClick={(event) => handleTriggerClick(item.key, event)}
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0 text-slate-400 transition group-hover:text-accent dark:group-hover:text-accent" />
-                  <span className="whitespace-nowrap">{item.label}</span>
-                  <FiChevronDown className="h-3 w-3 shrink-0 text-slate-400 transition group-hover:text-accent dark:group-hover:text-accent" />
-                </button>
-
-                <div
-                  id={dropdownId}
-                  className={`absolute left-0 top-full z-50 hidden min-w-[12rem] rounded-2xl border border-slate-200 bg-white p-2 shadow-lg transition duration-200 ease-snappy dark:border-slate-800 dark:bg-slate-900 ${desktop.dropdown} ${isOpen ? 'pointer-events-auto translate-y-2 opacity-100' : 'pointer-events-none translate-y-1 opacity-0'}`}
-                  aria-hidden={!isOpen}
-                  inert={!isOpen}
-                >
-                  <div className="flex flex-col gap-1">
-                    {item.children.map((child) => renderDesktopChild(child))}
-                  </div>
-                </div>
-              </div>
-            );
-          }
-
-          const Icon = ICON_MAP[item.iconKey] ?? FiFile;
-          const isActive = isRouteActive(item.href);
-
-          return item.href ? (
-            <a
-              key={item.key}
-              href={item.href}
-              aria-current={getAriaCurrent(item.href)}
-              className={`motion-link type-nav group relative inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 dark:hover:text-accent-textDark ${
-                isActive
-                  ? 'bg-accent-soft text-accent-textLight dark:bg-slate-800 dark:text-accent-textDark'
-                  : 'text-slate-600 dark:text-slate-200'
-              }`}
-              onClick={close}
-            >
-              <Icon className={`h-3.5 w-3.5 shrink-0 transition group-hover:text-accent ${isActive ? 'text-accent' : 'text-slate-400'}`} />
-              <span className="whitespace-nowrap">{item.label}</span>
-              <span className={`absolute inset-x-3 -bottom-0.5 h-px origin-left bg-accent transition duration-180 ease-snappy group-hover:scale-x-100 ${isActive ? 'scale-x-100' : 'scale-x-0'}`} aria-hidden="true" />
-            </a>
-          ) : null;
-        })}
+        {items.map(renderDesktopItem)}
       </nav>
     </>
   );
