@@ -9,6 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `npm run preview` - `astro preview` — serve the built `dist/` locally
 - `npm run lint` - ESLint via `eslint .` (flat config: `typescript-eslint` recommended + classic `react-hooks` rules; see `eslint.config.mjs`)
 - `npm test` - Unit tests for lib contracts via Vitest
+- `npm run test:e2e` - Playwright browser tests in `e2e/` (native `<dialog>` nav/drawers, desktop dropdown, hero intro, Mastodon widget with a mocked API) against the **built** site: run `npm run build` first; it starts `astro preview --ignore-lock` on 127.0.0.1:4329 (or reuses one there). Runs locally on the Mac with the installed Google Chrome (`channel: 'chrome'`, no browser download; `PW_CHANNEL=` + `npx playwright install chromium` for bundled Chromium). Not part of `verify` or the deploy workflow. `--ignore-lock` matters: when Astro detects an AI agent it otherwise backgrounds `astro preview` and the command exits
 - `npm run verify` - Full local gate = build + ESLint + tests (CI projection)
 - `npm run check-i18n-content` - Content invariants over the real `content/` records (translation pairing, unique routes, source/translation metadata parity, hreflang groups) via Vitest (`src/lib/__tests__/content-invariants.test.ts`, also run during build)
 - `npm run sync-assets` - Copy `content/assets/` to `public/assets/` and generate responsive WebP variants of inline Markdown images into `public/assets/_responsive/` (also runs automatically before build/dev)

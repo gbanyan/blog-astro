@@ -10,6 +10,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     // Agent worktrees under .claude/ carry their own copies of the tests.
-    exclude: [...configDefaults.exclude, '.claude/**'],
+    // e2e/ holds Playwright browser tests (npm run test:e2e).
+    exclude: [...configDefaults.exclude, '.claude/**', 'e2e/**'],
   },
 });

@@ -27,6 +27,8 @@ pnpm-debug.log*
 
 # Testing / coverage
 /coverage
+/test-results
+/playwright-report
 
 # SDD scratch workspace (plan-execution artifacts)
 /.superpowers/
