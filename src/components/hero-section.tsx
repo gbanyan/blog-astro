@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from 'react';
 import { useEffect, useState } from 'react';
+import { useReducedMotion } from '@/lib/use-reduced-motion';
 import { TerminalWindow } from './terminal-window';
 
 interface HeroSectionProps {
@@ -8,7 +8,6 @@ interface HeroSectionProps {
   ariaLabel: string;
 }
 
-const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const MATRIX_DURATION = 1800;
 const MATRIX_FADE_DURATION = 500;
 /** Read by the inline script in home.astro too — keep in sync. */
@@ -44,22 +43,8 @@ function markIntroPlayed() {
   }
 }
 
-function subscribeToReducedMotion(callback: () => void) {
-  const mediaQuery = window.matchMedia(REDUCED_MOTION_QUERY);
-  mediaQuery.addEventListener('change', callback);
-  return () => mediaQuery.removeEventListener('change', callback);
-}
-
-function getReducedMotion() {
-  return window.matchMedia(REDUCED_MOTION_QUERY).matches;
-}
-
 export function HeroSection({ title, tagline, ariaLabel }: HeroSectionProps) {
-  const reducedMotion = useSyncExternalStore(
-    subscribeToReducedMotion,
-    getReducedMotion,
-    () => false
-  );
+  const reducedMotion = useReducedMotion(false);
   const [introPhase, setIntroPhase] = useState<IntroPhase>('pending');
 
   // Play the Matrix + typing intro once per browser session; later visits
@@ -110,7 +95,6 @@ export function HeroSection({ title, tagline, ariaLabel }: HeroSectionProps) {
           title={title}
           tagline={tagline}
           ariaLabel={ariaLabel}
-          reducedMotion={reducedMotion}
           skipIntro={showFinal}
           onIntroComplete={markIntroPlayed}
           startTyping={startTyping}

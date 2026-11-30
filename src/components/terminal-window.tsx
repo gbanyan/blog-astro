@@ -1,5 +1,6 @@
+import type { ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { MatrixRain } from './matrix-rain';
-import { useState, useEffect, useCallback } from 'react';
 
 // 眼睛 (霍德爾之目) - 雙鷹勾眼
 const ASCII_ART = [
@@ -10,14 +11,26 @@ const ASCII_ART = [
   '      \\/     \\/',
 ];
 
+const PROMPT = 'cat ~/welcome.txt';
+const PROMPT2 = 'fastfetch';
+const CHAR_DELAY = 50;
+const LINE_DELAY = 400;
+const ASCII_LINE_DELAY = 80;
+const CURSOR_BLINK = 530;
+
+/** Intro steps in play order; each one fully shows before the next starts. */
+const PHASES = ['prompt', 'typing-line1', 'typing-line2', 'prompt2', 'typing-ascii', 'done'] as const;
+type Phase = (typeof PHASES)[number];
+
+const CURSOR_CLASS = 'inline-block h-4 w-0.5 motion-safe:animate-pulse bg-emerald-600 dark:bg-emerald-400';
+const INLINE_CURSOR_CLASS = 'ml-0.5 inline-block h-4 w-0.5 motion-safe:animate-pulse bg-emerald-600 dark:bg-emerald-400';
+
 interface TerminalWindowProps {
   title: string;
   tagline: string;
   ariaLabel: string;
-  /** Skip typing animation, show all at once */
-  reducedMotion?: boolean;
   /** Render the finished terminal immediately (intro already played, or
-   *  reduced motion) — no typing, no cursor blink. */
+   *  reduced motion) — no typing, no cursor blink, no Matrix layer. */
   skipIntro?: boolean;
   /** Called once when the typing intro has fully played. */
   onIntroComplete?: () => void;
@@ -29,19 +42,22 @@ interface TerminalWindowProps {
   className?: string;
 }
 
-type Phase =
-  | 'prompt'
-  | 'typing-line1'
-  | 'typing-line2'
-  | 'prompt2'
-  | 'typing-ascii'
-  | 'done';
+const stepTexts = (title: string, tagline: string) => [PROMPT, title, tagline, PROMPT2];
+
+function PromptLine({ className, children }: { className: string; children?: ReactNode }) {
+  return (
+    <div className={className}>
+      <span className="text-emerald-600 dark:text-emerald-400">~</span>
+      <span className="text-slate-500"> $ </span>
+      {children}
+    </div>
+  );
+}
 
 export function TerminalWindow({
   title,
   tagline,
   ariaLabel,
-  reducedMotion = false,
   skipIntro = false,
   onIntroComplete,
   startTyping = true,
@@ -49,138 +65,53 @@ export function TerminalWindow({
   matrixOpacity = 1,
   className = '',
 }: TerminalWindowProps) {
-  const [typedPhase, setPhase] = useState<Phase>('prompt');
-  const [typedPrompt, setDisplayedPrompt] = useState('');
-  const [typedLine1, setDisplayedLine1] = useState('');
-  const [typedLine2, setDisplayedLine2] = useState('');
-  const [typedPrompt2, setDisplayedPrompt2] = useState('');
-  const [displayedAscii, setDisplayedAscii] = useState<string[]>([]);
+  const [typedPhase, setTypedPhase] = useState<Phase>('prompt');
+  // Characters (or ASCII lines) of the current step shown so far.
+  const [count, setCount] = useState(0);
   const [showCursor, setShowCursor] = useState(true);
-
-  const prompt = 'cat ~/welcome.txt';
-  const prompt2 = 'fastfetch';
-  const line1 = `${title}`;
-  const line2 = tagline;
 
   // skipIntro derives the finished frame directly (no state churn), so it
   // can switch on after mount without stepping through the phases.
   const phase: Phase = skipIntro ? 'done' : typedPhase;
-  const displayedPrompt = skipIntro ? prompt : typedPrompt;
-  const displayedLine1 = skipIntro ? line1 : typedLine1;
-  const displayedLine2 = skipIntro ? line2 : typedLine2;
-  const displayedPrompt2 = skipIntro ? prompt2 : typedPrompt2;
+  const step = PHASES.indexOf(phase);
   const typingActive = startTyping && !skipIntro;
+  const texts = stepTexts(title, tagline);
+  const shown = (index: number) =>
+    index < step ? texts[index] : index === step ? texts[index].slice(0, count) : '';
+  const asciiLines = phase === 'done' ? ASCII_ART : phase === 'typing-ascii' ? ASCII_ART.slice(0, count) : [];
+  const cursor = (at: Phase, cursorClass = INLINE_CURSOR_CLASS) =>
+    phase === at && showCursor && <span className={cursorClass} />;
 
-  const charDelay = reducedMotion ? 0 : 50;
-  const lineDelay = reducedMotion ? 0 : 400;
-  const asciiLineDelay = reducedMotion ? 0 : 80;
-  const asciiLines =
-    skipIntro || (reducedMotion && (phase === 'typing-ascii' || phase === 'done'))
-      ? ASCII_ART
-      : displayedAscii;
-  const cursorVisible = reducedMotion || phase === 'done' ? true : showCursor;
-
-  const typeString = useCallback(
-    (
-      str: string,
-      setter: (s: string) => void,
-      onComplete?: () => void
-    ) => {
-      if (reducedMotion) {
-        setter(str);
-        onComplete?.();
-        return;
-      }
-      let i = 0;
-      const id = setInterval(() => {
-        if (i <= str.length) {
-          setter(str.slice(0, i));
-          i++;
-        } else {
-          clearInterval(id);
-          onComplete?.();
+  // One timer drives whichever step is active: type its characters (or
+  // ASCII lines), then pause and advance to the next phase.
+  useEffect(() => {
+    if (!typingActive || typedPhase === 'done') return;
+    const index = PHASES.indexOf(typedPhase);
+    const isAscii = typedPhase === 'typing-ascii';
+    // Text shows 0..length chars; ASCII adds lines 1..n. One tick each,
+    // then the step advances after a pause.
+    let next = isAscii ? 1 : 0;
+    const last = isAscii ? ASCII_ART.length : stepTexts(title, tagline)[index].length;
+    let advanceId: number | undefined;
+    const tickId = window.setInterval(
+      () => {
+        if (next <= last) {
+          setCount(next++);
+          return;
         }
-      }, charDelay);
-      return () => clearInterval(id);
-    },
-    [charDelay, reducedMotion]
-  );
-
-  useEffect(() => {
-    if (!typingActive || typedPhase !== 'prompt') return;
-
-    let timeoutId: number | undefined;
-    const cleanup = typeString(prompt, setDisplayedPrompt, () => {
-      timeoutId = window.setTimeout(() => setPhase('typing-line1'), lineDelay);
-    });
+        window.clearInterval(tickId);
+        advanceId = window.setTimeout(() => {
+          setCount(0);
+          setTypedPhase(PHASES[index + 1]);
+        }, LINE_DELAY);
+      },
+      isAscii ? ASCII_LINE_DELAY : CHAR_DELAY
+    );
     return () => {
-      cleanup?.();
-      window.clearTimeout(timeoutId);
+      window.clearInterval(tickId);
+      window.clearTimeout(advanceId);
     };
-  }, [typedPhase, prompt, typeString, lineDelay, typingActive]);
-
-  useEffect(() => {
-    if (!typingActive || typedPhase !== 'typing-line1') return;
-
-    let timeoutId: number | undefined;
-    const cleanup = typeString(line1, setDisplayedLine1, () => {
-      timeoutId = window.setTimeout(() => setPhase('typing-line2'), lineDelay);
-    });
-    return () => {
-      cleanup?.();
-      window.clearTimeout(timeoutId);
-    };
-  }, [typedPhase, line1, typeString, lineDelay, typingActive]);
-
-  useEffect(() => {
-    if (!typingActive || typedPhase !== 'typing-line2') return;
-
-    let timeoutId: number | undefined;
-    const cleanup = typeString(line2, setDisplayedLine2, () => {
-      timeoutId = window.setTimeout(() => setPhase('prompt2'), lineDelay);
-    });
-    return () => {
-      cleanup?.();
-      window.clearTimeout(timeoutId);
-    };
-  }, [typedPhase, line2, typeString, lineDelay, typingActive]);
-
-  useEffect(() => {
-    if (!typingActive || typedPhase !== 'prompt2') return;
-
-    let timeoutId: number | undefined;
-    const cleanup = typeString(prompt2, setDisplayedPrompt2, () => {
-      timeoutId = window.setTimeout(() => setPhase('typing-ascii'), lineDelay);
-    });
-    return () => {
-      cleanup?.();
-      window.clearTimeout(timeoutId);
-    };
-  }, [typedPhase, prompt2, typeString, lineDelay, typingActive]);
-
-  useEffect(() => {
-    if (!typingActive || typedPhase !== 'typing-ascii') return;
-
-    let timeoutId: number | undefined;
-    if (reducedMotion) {
-      timeoutId = window.setTimeout(() => setPhase('done'), lineDelay);
-      return () => window.clearTimeout(timeoutId);
-    }
-    let lineIndex = 0;
-    const id = setInterval(() => {
-      if (lineIndex < ASCII_ART.length) {
-        setDisplayedAscii((prev) => [...prev, ASCII_ART[lineIndex]]);
-        lineIndex++;
-      } else {
-        clearInterval(id);
-        timeoutId = window.setTimeout(() => setPhase('done'), lineDelay);
-      }
-    }, asciiLineDelay);
-    return () => {
-      clearInterval(id);
-      window.clearTimeout(timeoutId);
-    };
-  }, [typedPhase, asciiLineDelay, lineDelay, reducedMotion, typingActive]);
+  }, [typedPhase, typingActive, title, tagline]);
 
   // Report a fully played intro (not a skipped one) exactly once.
   useEffect(() => {
@@ -189,11 +120,13 @@ export function TerminalWindow({
 
   // Blinking cursor
   useEffect(() => {
-    if (typingActive && !reducedMotion && phase !== 'done') {
-      const id = setInterval(() => setShowCursor((c) => !c), 530);
-      return () => clearInterval(id);
-    }
-  }, [phase, reducedMotion, typingActive]);
+    if (!typingActive || phase === 'done') return;
+    const id = window.setInterval(() => setShowCursor((c) => !c), CURSOR_BLINK);
+    return () => window.clearInterval(id);
+  }, [phase, typingActive]);
+
+  const line1 = shown(1);
+  const line2 = shown(2);
 
   return (
     <div
@@ -205,7 +138,7 @@ export function TerminalWindow({
         className="pointer-events-none absolute inset-0 opacity-20 transition-opacity duration-500 ease-out dark:opacity-30"
         aria-hidden="true"
       >
-        {matrixVisible && !reducedMotion && !skipIntro && (
+        {matrixVisible && !skipIntro && (
           <MatrixRain
             className="h-full w-full"
             opacity={matrixOpacity}
@@ -227,42 +160,30 @@ export function TerminalWindow({
       {/* Terminal content */}
       <div data-terminal-content className="relative z-10 min-h-0 flex-1 overflow-hidden px-4 py-4 font-mono text-sm sm:px-5 sm:py-5 sm:text-base lg:px-6 lg:py-6 lg:text-lg">
         {(startTyping || skipIntro) && <>
-        <div className="text-slate-600 dark:text-slate-300">
-          <span className="text-emerald-600 dark:text-emerald-400">~</span>
-          <span className="text-slate-500"> $ </span>
-          <span>{displayedPrompt}</span>
-          {phase === 'prompt' && cursorVisible && (
-            <span className="ml-0.5 inline-block h-4 w-0.5 motion-safe:animate-pulse bg-emerald-600 dark:bg-emerald-400" />
-          )}
-        </div>
+        <PromptLine className="text-slate-600 dark:text-slate-300">
+          <span>{shown(0)}</span>
+          {cursor('prompt')}
+        </PromptLine>
 
-        {displayedLine1 && (
+        {line1 && (
           <div className="mt-2 text-slate-900 dark:text-slate-100">
-            {displayedLine1}
-            {phase === 'typing-line1' && cursorVisible && (
-              <span className="ml-0.5 inline-block h-4 w-0.5 motion-safe:animate-pulse bg-emerald-600 dark:bg-emerald-400" />
-            )}
+            {line1}
+            {cursor('typing-line1')}
           </div>
         )}
 
-        {displayedLine2 && (
+        {line2 && (
           <div className="mt-1 text-slate-600 dark:text-slate-300">
-            {displayedLine2}
-            {phase === 'typing-line2' && cursorVisible && (
-              <span className="ml-0.5 inline-block h-4 w-0.5 motion-safe:animate-pulse bg-emerald-600 dark:bg-emerald-400" />
-            )}
+            {line2}
+            {cursor('typing-line2')}
           </div>
         )}
 
-        {(phase === 'prompt2' || phase === 'typing-ascii' || displayedPrompt2 || asciiLines.length > 0) && (
-          <div className="mt-2 text-slate-600 dark:text-slate-300">
-            <span className="text-emerald-600 dark:text-emerald-400">~</span>
-            <span className="text-slate-500"> $ </span>
-            <span>{displayedPrompt2}</span>
-            {phase === 'prompt2' && cursorVisible && (
-              <span className="ml-0.5 inline-block h-4 w-0.5 motion-safe:animate-pulse bg-emerald-600 dark:bg-emerald-400" />
-            )}
-          </div>
+        {step >= PHASES.indexOf('prompt2') && (
+          <PromptLine className="mt-2 text-slate-600 dark:text-slate-300">
+            <span>{shown(3)}</span>
+            {cursor('prompt2')}
+          </PromptLine>
         )}
 
         {asciiLines.length > 0 && (
@@ -270,18 +191,14 @@ export function TerminalWindow({
             {asciiLines.map((line, i) => (
               <div key={i}>{line}</div>
             ))}
-            {phase === 'typing-ascii' && cursorVisible && (
-              <span className="inline-block h-4 w-0.5 motion-safe:animate-pulse bg-emerald-600 dark:bg-emerald-400" />
-            )}
+            {cursor('typing-ascii', CURSOR_CLASS)}
           </div>
         )}
 
         {phase === 'done' && (
-          <div className="mt-2 text-slate-600 dark:text-slate-300">
-            <span className="text-emerald-600 dark:text-emerald-400">~</span>
-            <span className="text-slate-500"> $ </span>
+          <PromptLine className="mt-2 text-slate-600 dark:text-slate-300">
             <span className="inline-block h-4 w-4 motion-safe:animate-pulse border-l-2 border-emerald-600 dark:border-emerald-400" />
-          </div>
+          </PromptLine>
         )}
         </>}
       </div>
