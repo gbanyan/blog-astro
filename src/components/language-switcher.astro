@@ -32,7 +32,9 @@ const targetLocale = currentLocale === DEFAULT_LOCALE ? ENGLISH_LOCALE : DEFAULT
 const target = resolveLocaleSwitchTarget(currentPath, targetLocale, manifest);
 const targetLabel = targetLocale === ENGLISH_LOCALE ? labels.english : labels.traditionalChinese;
 const fallbackHint = target.isFallback ? ` (${labels.fallback.replace('{lang}', targetLabel)})` : '';
-const switchLabel = `${labels.switchTo.replace('{lang}', targetLabel)} (${LOCALE_LABELS[targetLocale]})${fallbackHint}`;
+// The accessible name starts with the visible text (WCAG 2.5.3 Label in Name),
+// so voice users can say what they see.
+const switchLabel = `${LOCALE_LABELS[targetLocale]} – ${labels.switchTo.replace('{lang}', targetLabel)}${fallbackHint}`;
 ---
 
 <a

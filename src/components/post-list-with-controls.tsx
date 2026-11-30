@@ -185,8 +185,10 @@ export function PostListWithControls({ posts, pageSize, locale, initialSearch = 
         </div>
       ) : (
         <TimelineWrapper className="space-y-3">
-          {currentPosts.map((post) => (
-            <PostListItem key={post.id} post={post} />
+          {currentPosts.map((post, index) => (
+            // The first three thumbnails share the mobile first viewport (any of
+            // them can be the LCP element); they are small, so load them eagerly.
+            <PostListItem key={post.id} post={post} priority={index < 3} />
           ))}
         </TimelineWrapper>
       )}
