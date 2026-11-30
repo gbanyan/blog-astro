@@ -26,9 +26,9 @@ interface Props {
 const { locale, currentPath, recentPosts = [] } = Astro.props;
 
 const dictionary = getDictionary(locale);
-const pages = (await getPages(locale))
-  .slice()
-  .sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+const pages = (await getPages(locale)).toSorted((a, b) =>
+  (a.title || '').localeCompare(b.title || '')
+);
 
 // Every routed zh-TW document with an English translation gets an explicit
 // switcher pair; everything else falls back to its section.

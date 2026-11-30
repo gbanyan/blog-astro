@@ -9,7 +9,7 @@ function publishedTime(document: Pick<ContentDocument, 'published_at'>): number 
 export function newestFirst<T extends Pick<ContentDocument, 'published_at'>>(
   documents: readonly T[]
 ): T[] {
-  return [...documents].sort((a, b) => publishedTime(b) - publishedTime(a));
+  return documents.toSorted((a, b) => publishedTime(b) - publishedTime(a));
 }
 
 /** Every post of `locale`, newest-first. */

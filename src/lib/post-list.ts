@@ -92,6 +92,8 @@ export type PostSortOrder = 'new' | 'old';
 export function sortPostEntries(entries: PostListEntry[], order: PostSortOrder): PostListEntry[] {
   const time = (entry: PostListEntry) =>
     entry.publishedAt ? new Date(entry.publishedAt).getTime() : 0;
+  // Copy-then-sort, not toSorted(): this runs in the /blog list island and
+  // browserslist still includes Firefox 111 (toSorted needs Firefox 115).
   return [...entries].sort((a, b) =>
     order === 'new' ? time(b) - time(a) : time(a) - time(b)
   );
